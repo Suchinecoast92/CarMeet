@@ -1,7 +1,13 @@
 <?php
+require_once __DIR__ . '/../middleware/sanitize.php';
 $db      = getDB();
 $payload = requireAuth();
 $body    = json_decode(file_get_contents('php://input'), true) ?? [];
+
+// Sanitize inputs for car creation/update
+if ($method === 'POST' || ($method === 'PUT' && $id)) {
+    $body = sanitizeInput($body, ['make', 'model', 'category', 'image_url', 'modifications', 'description', 'instagram']);
+}
 
 // GET /cars  — mis vehículos
 if ($method === 'GET' && !$id) {

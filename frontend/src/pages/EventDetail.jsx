@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
-import { MapPin, Calendar, Clock, Users, ChevronLeft, Shield, Car, CheckCircle2, Zap } from 'lucide-react';
+import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
+import { MapPin, Calendar, Clock, Users, ChevronLeft, Shield, Car, CheckCircle2, Zap, Download, Pencil } from 'lucide-react';
 import { format, parseISO } from 'date-fns';
 import { es } from 'date-fns/locale';
 import { api } from '../services/api';
@@ -10,9 +10,9 @@ import { QRCodeSVG } from 'qrcode.react';
 
 const CATEGORY_COLORS = { JDM:'#FF4D00', Euro:'#3B82F6', Muscle:'#EF4444', Drift:'#F59E0B', Stance:'#8B5CF6', Offroad:'#10B981', Audio:'#06B6D4', Clásicos:'#F97316' };
 
-function RegisterModal({ event, onClose, onSuccess }) {
+function RegisterModal({ event, invite, registration, onClose, onSuccess }) {
   const [cars, setCars] = useState([]);
-  const [selectedCar, setSelectedCar] = useState('');
+  const [selectedCar, setSelectedCar] = useState(() => (registration?.car_id ? String(registration.car_id) : ''));
   const [loading, setLoading] = useState(false);
   const [loadingCars, setLoadingCars] = useState(true);
 
@@ -24,9 +24,15 @@ function RegisterModal({ event, onClose, onSuccess }) {
     if (!selectedCar) { toast.error('Selecciona un vehículo'); return; }
     setLoading(true);
     try {
-      const res = await api.participants.register({ event_id: event.id, car_id: Number(selectedCar) });
-      toast.success('¡Registro exitoso! Tu QR fue generado');
-      onSuccess(res);
+      if (registration?.id) {
+        const res = await api.participants.update(registration.id, { car_id: Number(selectedCar) });
+        toast.success(res.message || 'Vehículo actualizado');
+        onSuccess(res.registration);
+      } else {
+        const res = await api.participants.register({ event_id: event.id, car_id: Number(selectedCar), ...(invite ? { invite } : {}) });
+        toast.success(res.message || '¡Registro exitoso!');
+        onSuccess(res.registration);
+      }
     } catch (err) {
       toast.error(err.message || 'Error al registrarse');
     } finally {
@@ -38,7 +44,7 @@ function RegisterModal({ event, onClose, onSuccess }) {
     <div className="modal-overlay" onClick={onClose}>
       <div className="modal" onClick={e => e.stopPropagation()}>
         <div className="modal-header">
-          <h2 className="modal-title">Registrarme al evento</h2>
+          <h2 className="modal-title">{registration ? 'Cambiar vehículo' : 'Registrarme al evento'}</h2>
           <button className="btn btn-ghost btn-icon" onClick={onClose}>✕</button>
         </div>
         <div className="modal-body">
@@ -95,6 +101,27 @@ function RegisterModal({ event, onClose, onSuccess }) {
 }
 
 function QRModal({ registration, event, onClose }) {
+  const download = () => {
+    try {
+      const wrapperId = `qr-svg-wrapper-${registration?.id || 'current'}`;
+      const wrapper = document.getElementById(wrapperId);
+      const svg = wrapper?.querySelector('svg');
+      if (!svg) return;
+      const svgData = new XMLSerializer().serializeToString(svg);
+      const blob = new Blob([svgData], { type: 'image/svg+xml;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `qr-evento-${event?.id || 'carmeet'}.svg`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch {
+      toast.error('No se pudo descargar el QR');
+    }
+  };
+
   return (
     <div className="modal-overlay" onClick={onClose}>
       <div className="modal" onClick={e => e.stopPropagation()}>
@@ -109,18 +136,25 @@ function QRModal({ registration, event, onClose }) {
               <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>Muestra este QR en el acceso</div>
             </div>
             <div className="qr-wrapper">
-              <QRCodeSVG value={registration.qr_code} size={200} level="H" />
+              <div id={`qr-svg-wrapper-${registration?.id || 'current'}`}>
+                <QRCodeSVG value={registration.qr_code} size={200} level="H" />
+              </div>
             </div>
-            <div style={{ textAlign: 'center' }}>
-              <code style={{ fontSize: 11, color: 'var(--text-muted)', background: 'var(--bg-elevated)', padding: '4px 10px', borderRadius: 6 }}>
-                {registration.qr_code.slice(0, 16)}...
-              </code>
+            <div style={{ width: '100%', maxWidth: 420 }}>
+              <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 6, textAlign: 'center' }}>Código para ingreso manual</div>
+              <textarea className="input" rows={3} style={{ width: '100%', fontFamily: 'monospace' }} readOnly value={registration.qr_code} />
+              <div style={{ display: 'flex', justifyContent: 'center', marginTop: 10 }}>
+                <button className="btn btn-secondary btn-sm" onClick={() => {
+                  navigator.clipboard.writeText(registration.qr_code).then(() => toast.success('Código copiado'));
+                }}>Copiar código</button>
+              </div>
             </div>
             <span className="badge badge-success"><CheckCircle2 size={12} /> Registro confirmado</span>
           </div>
         </div>
         <div className="modal-footer">
-          <button className="btn btn-primary w-full" onClick={onClose}>Listo</button>
+          <button className="btn btn-secondary" onClick={download}><Download size={14}/> Descargar</button>
+          <button className="btn btn-primary" onClick={onClose}>Listo</button>
         </div>
       </div>
     </div>
@@ -130,16 +164,26 @@ function QRModal({ registration, event, onClose }) {
 export default function EventDetail() {
   const { id } = useParams();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const { isAuthenticated } = useAuthStore();
   const [event, setEvent] = useState(null);
   const [loading, setLoading] = useState(true);
   const [showRegister, setShowRegister] = useState(false);
   const [registration, setRegistration] = useState(null);
   const [showQR, setShowQR] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+
+  const invite = searchParams.get('invite') || null;
 
   useEffect(() => {
-    api.events.get(id).then(data => { setEvent(data); setLoading(false); }).catch(() => { setLoading(false); navigate('/'); });
-  }, [id]);
+    api.events.get(id, invite ? { invite } : null)
+      .then(data => {
+        setEvent(data);
+        setRegistration(data.my_registration || null);
+        setLoading(false);
+      })
+      .catch(() => { setLoading(false); navigate('/'); });
+  }, [id, invite]);
 
   const formatDate = (d) => { try { return format(parseISO(d), "EEEE d 'de' MMMM 'de' yyyy", { locale: es }); } catch { return d; } };
   const formatTime = (t) => { if (!t) return ''; const [h,m] = t.split(':'); const hr = parseInt(h); return `${hr>12?hr-12:hr}:${m} ${hr>=12?'PM':'AM'}`; };
@@ -156,6 +200,30 @@ export default function EventDetail() {
 
   const spotsLeft = event.max_capacity - (event.participant_count || 0);
   const fillPct = Math.min(100, ((event.participant_count || 0) / event.max_capacity) * 100);
+
+  const cancelRegistration = async () => {
+    if (!registration?.id) return;
+    if (registration.status === 'checked_in') {
+      toast.error('No puedes cancelar después del check-in');
+      return;
+    }
+    const ok = window.confirm('¿Cancelar tu registro a este evento?');
+    if (!ok) return;
+    setCancelling(true);
+    try {
+      const res = await api.participants.cancel(registration.id);
+      toast.success(res.message || 'Registro cancelado');
+      setRegistration(null);
+      setShowQR(false);
+      api.events.get(id, invite ? { invite } : null)
+        .then((data) => setEvent(data))
+        .catch(() => {});
+    } catch (err) {
+      toast.error(err.message || 'Error al cancelar');
+    } finally {
+      setCancelling(false);
+    }
+  };
 
   return (
     <div style={{ minHeight: '100vh' }}>
@@ -175,7 +243,7 @@ export default function EventDetail() {
       </div>
 
       <div className="container" style={{ marginTop: -60, position: 'relative', paddingBottom: 80 }}>
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 340px', gap: 32, alignItems: 'start' }}>
+        <div className="event-detail-grid" style={{ display: 'grid', gridTemplateColumns: '1fr 340px', gap: 32, alignItems: 'start' }}>
           {/* Main */}
           <div>
             <div style={{ marginBottom: 12 }}>
@@ -229,7 +297,7 @@ export default function EventDetail() {
           </div>
 
           {/* Sidebar */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 16, position: 'sticky', top: 84 }}>
+          <div className="event-detail-sidebar" style={{ display: 'flex', flexDirection: 'column', gap: 16, position: 'sticky', top: 84 }}>
             <div className="card-glass" style={{ padding: 24 }}>
               {/* Details */}
               <div style={{ display: 'flex', flexDirection: 'column', gap: 14, marginBottom: 24 }}>
@@ -263,9 +331,39 @@ export default function EventDetail() {
 
               {/* CTA */}
               {isAuthenticated ? (
-                <button className="btn btn-primary w-full btn-lg" onClick={() => setShowRegister(true)} disabled={spotsLeft === 0}>
-                  {spotsLeft === 0 ? 'Evento lleno' : '🚗 Registrarme con mi auto'}
-                </button>
+                registration ? (
+                  <div style={{ display:'flex', flexDirection:'column', gap:10 }}>
+                    <div style={{ display:'flex', alignItems:'center', gap:12, padding:'12px 14px', borderRadius:'var(--radius-md)', background:'var(--bg-elevated)', border:'1px solid var(--border)' }}>
+                      <div style={{ width:44, height:44, borderRadius:10, overflow:'hidden', background:'var(--bg-overlay)', display:'flex', alignItems:'center', justifyContent:'center', flexShrink:0 }}>
+                        {registration.car_image ? <img src={registration.car_image} alt="Car" style={{ width:'100%', height:'100%', objectFit:'cover' }} /> : <Car size={18} color="var(--text-muted)" />}
+                      </div>
+                      <div style={{ flex:1, minWidth:0 }}>
+                        <div style={{ fontWeight:800, fontSize:13, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis' }}>
+                          {registration.make} {registration.model} {registration.year}
+                        </div>
+                        <div style={{ fontSize:12, color:'var(--text-muted)' }}>{registration.status === 'checked_in' ? 'Check-in realizado' : 'Registrado'}</div>
+                      </div>
+                      <span className={`badge ${registration.status === 'checked_in' ? 'badge-success' : 'badge-warning'}`} style={{ fontSize:10 }}>
+                        {registration.status === 'checked_in' ? '✓' : '⏳'}
+                      </span>
+                    </div>
+                    <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:10 }}>
+                      <button className="btn btn-primary" onClick={() => setShowQR(true)}><CheckCircle2 size={16}/> Ver mi QR</button>
+                      <button className="btn btn-secondary" onClick={() => setShowRegister(true)}><Pencil size={16}/> Cambiar</button>
+                    </div>
+                    <button
+                      className="btn btn-danger"
+                      onClick={cancelRegistration}
+                      disabled={cancelling || registration.status === 'checked_in'}
+                    >
+                      {cancelling ? 'Cancelando...' : 'Cancelar registro'}
+                    </button>
+                  </div>
+                ) : (
+                  <button className="btn btn-primary w-full btn-lg" onClick={() => setShowRegister(true)} disabled={spotsLeft === 0}>
+                    {spotsLeft === 0 ? 'Evento lleno' : 'Registrarme'}
+                  </button>
+                )
               ) : (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                   <a href="/login" className="btn btn-primary w-full">Iniciar sesión para registrarme</a>
@@ -277,7 +375,20 @@ export default function EventDetail() {
         </div>
       </div>
 
-      {showRegister && <RegisterModal event={event} onClose={() => setShowRegister(false)} onSuccess={(reg) => { setRegistration(reg); setShowRegister(false); setShowQR(true); }} />}
+      {showRegister && (
+        <RegisterModal
+          event={event}
+          invite={invite}
+          registration={registration}
+          onClose={() => setShowRegister(false)}
+          onSuccess={(reg) => {
+            const wasRegistered = !!registration;
+            setRegistration(reg);
+            setShowRegister(false);
+            if (!wasRegistered) setShowQR(true);
+          }}
+        />
+      )}
       {showQR && registration && <QRModal registration={registration} event={event} onClose={() => setShowQR(false)} />}
     </div>
   );

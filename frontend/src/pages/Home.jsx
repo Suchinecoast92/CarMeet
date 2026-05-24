@@ -1,19 +1,10 @@
 import { useState, useEffect } from 'react';
-import { useSearchParams } from 'react-router-dom';
-import { Search, SlidersHorizontal, MapPin, CalendarDays, Car, Zap, ChevronRight } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { MapPin, CalendarDays, Car, Zap, ChevronRight, Wrench } from 'lucide-react';
 import { api } from '../services/api';
 import EventCard from '../components/events/EventCard';
 import { Link } from 'react-router-dom';
 import bgVideo from '../assets/background.webm';
-
-const TYPES = [
-  { key: '', label: 'Todos' },
-  { key: 'carmeet', label: 'Car Meet' },
-  { key: 'exposicion', label: 'Exposición' },
-  { key: 'drift', label: 'Drift' },
-  { key: 'rally', label: 'Rally' },
-  { key: 'track', label: 'Track Day' },
-];
 
 function SkeletonCard() {
   return (
@@ -29,27 +20,41 @@ function SkeletonCard() {
 }
 
 export default function Home() {
-  const [searchParams] = useSearchParams();
+  const navigate = useNavigate();
   const [events, setEvents] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [search, setSearch] = useState('');
-  const [searchInput, setSearchInput] = useState('');
-  const [type, setType] = useState(searchParams.get('tipo') || '');
+  const [userState, setUserState] = useState(null);
+  const [isAuthenticated, setIsAuthenticated] = useState(false);
 
   useEffect(() => {
-    setType(searchParams.get('tipo') || '');
-  }, [searchParams]);
+    loadUserProfile();
+  }, []);
 
   useEffect(() => {
     loadEvents();
-  }, [search, type]);
+  }, [userState]);
+
+  const loadUserProfile = async () => {
+    try {
+      const token = localStorage.getItem('carmeet_token');
+      if (token) {
+        const user = await api.auth.me();
+        setUserState(user.state);
+        setIsAuthenticated(true);
+      }
+    } catch (e) {
+      console.log('No autenticado o error al cargar perfil');
+    }
+  };
 
   const loadEvents = async () => {
     setLoading(true);
     try {
-      const params = { upcoming: 1 };
-      if (search) params.search = search;
-      if (type) params.type = type;
+      // Fetch upcoming events filtered by user's state
+      const params = { upcoming: 1, limit: 6 };
+      if (userState) {
+        params.state = userState;
+      }
       const data = await api.events.list(params);
       setEvents(data);
     } catch (e) {
@@ -59,15 +64,8 @@ export default function Home() {
     }
   };
 
-  const handleSearch = (e) => {
-    e.preventDefault();
-    setSearch(searchInput);
-  };
-
-  const upcomingThisWeek = events.slice(0, 6);
-
   return (
-    <div style={{ minHeight: '100vh' }}>
+    <div style={{ minHeight: '100vh', paddingTop: window.innerWidth < 768 ? 66 : 0 }}>
       {/* Hero */}
       <section className="hero">
         <video 
@@ -90,19 +88,6 @@ export default function Home() {
             Eventos, autos y comunidad. Conecta con la cultura automotriz de México.
           </p>
 
-          {/* Search */}
-          <form onSubmit={handleSearch} style={{ marginBottom: 24 }}>
-            <div className="search-bar" style={{ maxWidth: 560 }}>
-              <Search size={18} color="var(--text-muted)" />
-              <input
-                value={searchInput}
-                onChange={e => setSearchInput(e.target.value)}
-                placeholder="Buscar por nombre, ciudad o estado..."
-              />
-              <button type="submit" className="btn btn-primary btn-sm">Buscar</button>
-            </div>
-          </form>
-
           {/* Stats */}
           <div style={{ display: 'flex', gap: 32, flexWrap: 'wrap' }}>
             {[
@@ -122,25 +107,35 @@ export default function Home() {
       {/* Events Section */}
       <section className="section">
         <div className="container">
+          {/* Location Warning Banner */}
+          {isAuthenticated && !userState && (
+            <div style={{
+              background: 'linear-gradient(135deg, rgba(234, 179, 8, 0.1) 0%, rgba(234, 179, 8, 0.05) 100%)',
+              border: '1px solid rgba(234, 179, 8, 0.3)',
+              borderRadius: 12,
+              padding: '16px 20px',
+              marginBottom: 32,
+              display: 'flex',
+              alignItems: 'center',
+              gap: 12
+            }}>
+              <MapPin size={20} style={{ color: '#eab308', flexShrink: 0 }} />
+              <div style={{ flex: 1 }}>
+                <p style={{ margin: 0, fontSize: 14, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+                  <strong style={{ color: '#eab308' }}>Define tu ubicación</strong> en tu perfil para mostrarte eventos cercanos a ti.
+                </p>
+              </div>
+            </div>
+          )}
+
           {/* Section Header */}
           <div className="section-header">
             <h2 className="section-title">
-              Carmeets <span>esta semana</span>
+              Próximos eventos <span>cerca de ti</span>
             </h2>
-          </div>
-
-          {/* Filter Chips */}
-          <div className="filter-bar">
-            <SlidersHorizontal size={16} color="var(--text-muted)" />
-            {TYPES.map(t => (
-              <button
-                key={t.key}
-                className={`filter-chip ${type === t.key ? 'active' : ''}`}
-                onClick={() => setType(t.key)}
-              >
-                {t.label}
-              </button>
-            ))}
+            <Link to="/carmeets" className="btn btn-secondary btn-sm">
+              Ver todos los eventos <ChevronRight size={16} />
+            </Link>
           </div>
 
           {/* Events Grid */}
@@ -153,13 +148,8 @@ export default function Home() {
               <div className="empty-state-icon">
                 <Car size={64} />
               </div>
-              <h3>No hay eventos disponibles</h3>
-              <p>Prueba con otros filtros o vuelve pronto para ver nuevos carmeets.</p>
-              {search && (
-                <button className="btn btn-secondary" onClick={() => { setSearch(''); setSearchInput(''); }}>
-                  Limpiar búsqueda
-                </button>
-              )}
+              <h3>No hay eventos próximos</h3>
+              <p>Vuelve pronto para ver nuevos carmeets cerca de ti.</p>
             </div>
           ) : (
             <div className="events-grid">
@@ -180,9 +170,17 @@ export default function Home() {
           <p style={{ color: 'var(--text-secondary)', fontSize: 16, maxWidth: 480, margin: '0 auto 32px' }}>
             Crea y gestiona tus carmeets de forma profesional. Control de acceso por QR, estadísticas en vivo y más.
           </p>
-          <Link to="/registro" className="btn btn-primary btn-lg">
-            Crear mi evento <ChevronRight size={18} />
-          </Link>
+          <div style={{ display:'flex', gap:12, justifyContent:'center', flexWrap:'wrap' }}>
+            <button 
+              onClick={() => navigate('/registro?role=organizer')}
+              className="btn btn-primary btn-lg"
+            >
+              Crear mi evento <ChevronRight size={18} />
+            </button>
+            <Link to="/staff" className="btn btn-secondary btn-lg">
+              Staff <Wrench size={18} />
+            </Link>
+          </div>
         </div>
       </section>
     </div>

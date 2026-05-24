@@ -1,12 +1,18 @@
 <?php
+require_once __DIR__ . '/../middleware/sanitize.php';
 $db   = getDB();
 $body = json_decode(file_get_contents('php://input'), true) ?? [];
+
+// Sanitize inputs for shop creation
+if ($method === 'POST') {
+    $body = sanitizeInput($body, ['name', 'category', 'description', 'logo_url', 'website', 'instagram']);
+}
 
 // GET /shops
 if ($method === 'GET' && !$id) {
     $where = ['s.is_active = 1']; $params = [];
     if (!empty($_GET['category'])) { $where[] = 's.category = ?'; $params[] = $_GET['category']; }
-    $sql = 'SELECT * FROM shops WHERE ' . implode(' AND ', $where) . ' ORDER BY s.name ASC';
+    $sql = 'SELECT * FROM shops s WHERE ' . implode(' AND ', $where) . ' ORDER BY s.name ASC';
     $stmt = $db->prepare($sql);
     $stmt->execute($params);
     echo json_encode($stmt->fetchAll());

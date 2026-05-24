@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
-import { Car, CalendarCheck, User, Plus, QrCode, ChevronRight, Edit2, Trash2, X, Check } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { Car, CalendarCheck, User, Plus, QrCode, ChevronRight, Edit2, Trash2, X, Check, Menu } from 'lucide-react';
 import { useAuthStore } from '../../store/authStore';
 import { api } from '../../services/api';
 import toast from 'react-hot-toast';
@@ -21,14 +22,6 @@ const VEHICLE_MAKES = [
   'Rolls-Royce', 'Rover', 'Saab', 'Saleen', 'Saturn', 'Scion', 'SEAT', 'Seres', 'Shelby', 'Skoda', 
   'Smart', 'Spyker', 'SsangYong', 'Subaru', 'Suzuki', 'Tata', 'Tesla', 'Toyota', 'TVR', 'VinFast', 
   'Volkswagen', 'Volvo', 'Wuling', 'XPeng', 'Yugo', 'Zastava', 'ZEEKR', 'Zenvo', 'Zotye', 'Otro'
-];
-
-const MEXICO_STATES = [
-  'Aguascalientes', 'Baja California', 'Baja California Sur', 'Campeche', 'Chiapas', 'Chihuahua', 
-  'Ciudad de México', 'Coahuila', 'Colima', 'Durango', 'Estado de México', 'Guanajuato', 'Guerrero', 
-  'Hidalgo', 'Jalisco', 'Michoacán', 'Morelos', 'Nayarit', 'Nuevo León', 'Oaxaca', 'Puebla', 'Querétaro', 
-  'Quintana Roo', 'San Luis Potosí', 'Sinaloa', 'Sonora', 'Tabasco', 'Tamaulipas', 'Tlaxcala', 
-  'Veracruz', 'Yucatán', 'Zacatecas'
 ];
 
 function CarFormModal({ initialData, onClose, onSuccess }) {
@@ -131,24 +124,60 @@ function CarFormModal({ initialData, onClose, onSuccess }) {
 }
 
 export default function ParticipantDashboard() {
-  const { user, refreshUser } = useAuthStore();
+  const navigate = useNavigate();
+  const { user, refreshUser, logout } = useAuthStore();
   const [tab, setTab] = useState('events');
+  const [sidebarOpen, setSidebarOpen] = useState(false);
   const [cars, setCars] = useState([]);
   const [myEvents, setMyEvents] = useState([]);
   const [loadingCars, setLoadingCars] = useState(true);
   const [loadingEvents, setLoadingEvents] = useState(true);
+  const [cancellingEventId, setCancellingEventId] = useState(null);
   const [editingCar, setEditingCar] = useState(null);
   const [selectedQR, setSelectedQR] = useState(null);
   const [selectedCar, setSelectedCar] = useState(null);
+  const [cancelInfo, setCancelInfo] = useState(null);
   
   const [isEditingProfile, setIsEditingProfile] = useState(false);
   const [profileForm, setProfileForm] = useState({ name:'', avatar_url:'', instagram:'', tiktok:'', facebook:'', club:'', bio:'', state:'', city:'' });
   const [savingProfile, setSavingProfile] = useState(false);
+  const [showDeleteModal, setShowDeleteModal] = useState(false);
+  const [deleteConfirmText, setDeleteConfirmText] = useState('');
+  const [deletingAccount, setDeletingAccount] = useState(false);
+  
+  const [estados, setEstados] = useState([]);
+  const [municipios, setMunicipios] = useState([]);
+  const [loadingEstados, setLoadingEstados] = useState(false);
+  const [loadingMunicipios, setLoadingMunicipios] = useState(false);
 
   const loadCars   = () => { setLoadingCars(true);   api.cars.list().then(d=>{setCars(d);setLoadingCars(false);}).catch(()=>setLoadingCars(false)); };
   const loadEvents = () => { setLoadingEvents(true); api.participants.myEvents().then(d=>{setMyEvents(d);setLoadingEvents(false);}).catch(()=>setLoadingEvents(false)); };
 
   useEffect(() => { loadCars(); loadEvents(); }, []);
+
+  // Cargar estados al abrir el modal de edición
+  useEffect(() => {
+    if (isEditingProfile) {
+      setLoadingEstados(true);
+      api.municipios.estados()
+        .then(setEstados)
+        .catch(() => {})
+        .finally(() => setLoadingEstados(false));
+    }
+  }, [isEditingProfile]);
+
+  // Cargar municipios cuando cambia el estado
+  useEffect(() => {
+    if (profileForm.state) {
+      setLoadingMunicipios(true);
+      api.municipios.porEstado(profileForm.state)
+        .then(setMunicipios)
+        .catch(() => {})
+        .finally(() => setLoadingMunicipios(false));
+    } else {
+      setMunicipios([]);
+    }
+  }, [profileForm.state]);
 
   const handleEditProfile = () => {
     setProfileForm({
@@ -178,14 +207,48 @@ export default function ParticipantDashboard() {
     finally { setSavingProfile(false); }
   };
 
+  const handleDeleteAccount = async () => {
+    if (deleteConfirmText !== 'ELIMINAR') {
+      return toast.error('Debes escribir ELIMINAR para confirmar');
+    }
+    setDeletingAccount(true);
+    try {
+      await api.users.deleteProfile();
+      toast.success('Cuenta eliminada exitosamente');
+      logout();
+      navigate('/');
+    } catch (err) { toast.error(err.message); }
+    finally { setDeletingAccount(false); }
+  };
+
   const handleDeleteCar = async (id) => {
     if (!confirm('¿Eliminar este vehículo?')) return;
     try { await api.cars.delete(id); toast.success('Vehículo eliminado'); loadCars(); }
     catch (err) { toast.error(err.message); }
   };
 
+  const handleCancelRegistration = async (participantId, status) => {
+    if (status === 'checked_in') {
+      toast.error('No puedes cancelar después del check-in');
+      return;
+    }
+    const ok = window.confirm('¿Cancelar tu registro a este evento?');
+    if (!ok) return;
+    setCancellingEventId(participantId);
+    try {
+      const res = await api.participants.cancel(participantId);
+      toast.success(res.message || 'Registro cancelado');
+      loadEvents();
+      if (selectedQR?.id === participantId) setSelectedQR(null);
+    } catch (err) {
+      toast.error(err.message || 'Error al cancelar');
+    } finally {
+      setCancellingEventId(null);
+    }
+  };
+
   const tabs = [
-    { key: 'events', label: 'Mis eventos', icon: <CalendarCheck size={16} /> },
+    { key: 'events', label: 'Eventos', icon: <CalendarCheck size={16} /> },
     { key: 'cars',   label: 'Mis autos',   icon: <Car size={16} /> },
     { key: 'profile',label: 'Mi perfil',   icon: <User size={16} /> },
   ];
@@ -212,11 +275,20 @@ export default function ParticipantDashboard() {
 
       {/* Content */}
       <main className="dashboard-content">
+        {/* Mobile Tabs */}
+        <div className="mobile-tabs">
+          {tabs.map(t => (
+            <button key={t.key} className={`mobile-tab ${tab === t.key ? 'active' : ''}`} onClick={() => setTab(t.key)}>
+              {t.icon} {t.label}
+            </button>
+          ))}
+        </div>
+
         {/* Events Tab */}
         {tab === 'events' && (
           <div>
             <div className="page-header">
-              <h1 className="page-title">Mis eventos</h1>
+              <h1 className="page-title">Eventos</h1>
               <p className="page-subtitle">Carmeets en los que estás registrado</p>
             </div>
             {loadingEvents ? (
@@ -236,8 +308,8 @@ export default function ParticipantDashboard() {
                   <div key={ev.id} style={{
                     display:'flex', alignItems:'center', gap:16,
                     background:'var(--bg-surface)', border:'1px solid var(--border)',
-                    borderRadius:'var(--radius-lg)', padding:'16px 20px'
-                  }}>
+                    borderRadius:'var(--radius-lg)', padding:'16px 20px', cursor: 'pointer'
+                  }} onClick={() => navigate(`/evento/${ev.event_id}`)}>
                     {ev.banner_url && <img src={ev.banner_url} style={{ width:60, height:60, borderRadius:10, objectFit:'cover', flexShrink:0 }} />}
                     <div style={{ flex:1, minWidth:0 }}>
                       <div style={{ fontWeight:700, fontSize:15, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis' }}>{ev.event_name}</div>
@@ -245,12 +317,33 @@ export default function ParticipantDashboard() {
                         {ev.make} {ev.model} {ev.year} · {new Date(ev.event_date).toLocaleDateString('es-MX',{day:'numeric',month:'short',year:'numeric'})}
                       </div>
                     </div>
-                    <span className={`badge ${ev.status === 'checked_in' ? 'badge-success' : 'badge-warning'}`}>
-                      {ev.status === 'checked_in' ? '✓ Asistido' : 'Registrado'}
+                    <span
+                      className={`badge ${ev.status === 'checked_in' ? 'badge-success' : ev.status === 'cancelled' ? 'badge-danger' : 'badge-warning'}`}
+                      style={ev.status === 'cancelled' ? { cursor:'pointer' } : undefined}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (ev.status === 'cancelled') setCancelInfo(ev);
+                      }}
+                    >
+                      {ev.status === 'checked_in' ? '✓ Asistido' : ev.status === 'cancelled' ? 'Cancelado' : 'Registrado'}
                     </span>
-                    <button className="btn btn-secondary btn-sm" onClick={() => setSelectedQR(ev)}>
-                      <QrCode size={14} /> QR
-                    </button>
+                    {ev.status !== 'cancelled' && (
+                      <button className="btn btn-secondary btn-sm" onClick={(e) => { e.stopPropagation(); setSelectedQR(ev); }}>
+                        <QrCode size={14} /> QR
+                      </button>
+                    )}
+                    {ev.status === 'registered' && (
+                      <button
+                        className="btn btn-danger btn-sm"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleCancelRegistration(ev.id, ev.status);
+                        }}
+                        disabled={cancellingEventId === ev.id}
+                      >
+                        {cancellingEventId === ev.id ? 'Cancelando...' : 'Cancelar'}
+                      </button>
+                    )}
                   </div>
                 ))}
               </div>
@@ -303,8 +396,15 @@ export default function ParticipantDashboard() {
         {tab === 'profile' && (
           <div style={{ maxWidth: 560 }}>
             <div className="page-header" style={{ display:'flex', justifyContent:'space-between', alignItems:'flex-start' }}>
-              <h1 className="page-title">Mi perfil</h1>
-              {!isEditingProfile && <button className="btn btn-secondary" onClick={handleEditProfile}><Edit2 size={16} /> Editar</button>}
+              <div>
+                <h1 className="page-title">Mi perfil</h1>
+                <p className="page-subtitle">Gestiona tu información personal</p>
+              </div>
+              {!isEditingProfile && (
+                <button className="btn btn-primary" onClick={handleEditProfile}>
+                  <Edit2 size={16} /> Editar perfil
+                </button>
+              )}
             </div>
             <div className="card" style={{ padding:28 }}>
               {isEditingProfile ? (
@@ -335,14 +435,27 @@ export default function ParticipantDashboard() {
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
                     <div className="input-group">
                       <label className="label">Estado (Ubicación)</label>
-                      <select className="input" value={profileForm.state} onChange={e=>setProfileForm(f=>({...f,state:e.target.value}))}>
+                      <select 
+                        className="input" 
+                        value={profileForm.state} 
+                        onChange={e=>setProfileForm(f=>({...f,state:e.target.value, city:''}))}
+                        disabled={loadingEstados}
+                      >
                         <option value="">Selecciona tu estado</option>
-                        {MEXICO_STATES.map(s => <option key={s} value={s}>{s}</option>)}
+                        {estados.map(s => <option key={s} value={s}>{s}</option>)}
                       </select>
                     </div>
                     <div className="input-group">
                       <label className="label">Ciudad o Municipio</label>
-                      <input className="input" placeholder="Ej. Zapopan, Monterrey..." value={profileForm.city} onChange={e=>setProfileForm(f=>({...f,city:e.target.value}))} />
+                      <select 
+                        className="input" 
+                        value={profileForm.city} 
+                        onChange={e=>setProfileForm(f=>({...f,city:e.target.value}))}
+                        disabled={!profileForm.state || loadingMunicipios}
+                      >
+                        <option value="">Selecciona municipio</option>
+                        {municipios.map(m => <option key={m} value={m}>{m}</option>)}
+                      </select>
                     </div>
                   </div>
                   
@@ -378,16 +491,31 @@ export default function ParticipantDashboard() {
                     <div className="avatar avatar-lg">
                       {user?.avatar_url ? <img src={user.avatar_url} style={{width:'100%',height:'100%',objectFit:'cover',borderRadius:'50%'}} /> : user?.name?.[0]?.toUpperCase()}
                     </div>
-                    <div>
+                    <div style={{ flex: 1 }}>
                       <div style={{ fontSize:20, fontWeight:700 }}>{user?.name}</div>
                       <div style={{ color:'var(--text-secondary)', fontSize:14 }}>{user?.email}</div>
                       {(user?.state || user?.city) && (
                         <div style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 2 }}>📍 {user.city ? `${user.city}, ` : ''}{user.state}</div>
                       )}
-                      <div style={{ display:'flex', gap: 8, marginTop:8 }}>
+                      <div style={{ display:'flex', gap: 8, marginTop:8, flexWrap:'wrap' }}>
                         <span className="badge badge-accent">{user?.role}</span>
                         {user?.club && <span className="badge" style={{ background: 'var(--bg-overlay)', color: 'var(--text-primary)' }}>🛡️ {user.club}</span>}
                       </div>
+                    </div>
+                  </div>
+                  
+                  <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fit, minmax(200px, 1fr))', gap:16, marginBottom:24 }}>
+                    <div style={{ background:'var(--bg-elevated)', padding:16, borderRadius:'var(--radius-md)' }}>
+                      <div style={{ fontSize:12, fontWeight:700, color:'var(--text-muted)', textTransform:'uppercase', marginBottom:4 }}>Estado</div>
+                      <div style={{ fontSize:14 }}>{user?.state || 'No especificado'}</div>
+                    </div>
+                    <div style={{ background:'var(--bg-elevated)', padding:16, borderRadius:'var(--radius-md)' }}>
+                      <div style={{ fontSize:12, fontWeight:700, color:'var(--text-muted)', textTransform:'uppercase', marginBottom:4 }}>Ciudad</div>
+                      <div style={{ fontSize:14 }}>{user?.city || 'No especificado'}</div>
+                    </div>
+                    <div style={{ background:'var(--bg-elevated)', padding:16, borderRadius:'var(--radius-md)' }}>
+                      <div style={{ fontSize:12, fontWeight:700, color:'var(--text-muted)', textTransform:'uppercase', marginBottom:4 }}>Club</div>
+                      <div style={{ fontSize:14 }}>{user?.club || 'No especificado'}</div>
                     </div>
                   </div>
                   
@@ -411,6 +539,32 @@ export default function ParticipantDashboard() {
                 </>
               )}
             </div>
+
+            {!isEditingProfile && (
+              <div className="card" style={{ padding: 24, marginTop: 20, border: '1px solid var(--border-error)' }}>
+                <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:12 }}>
+                  <h3 style={{ fontSize:16, fontWeight:700, margin:0 }}>Zona de peligro</h3>
+                </div>
+                <p style={{ fontSize:13, color:'var(--text-secondary)', marginBottom:16 }}>
+                  Una vez eliminada tu cuenta, no hay vuelta atrás. Se eliminarán todos tus datos permanentemente.
+                </p>
+                <button 
+                  className="btn btn-ghost" 
+                  style={{ 
+                    color: 'var(--text-error)',
+                    border: '1px solid var(--border-error)',
+                    padding: '8px 16px',
+                    fontSize: 13
+                  }}
+                  onClick={() => {
+                    setShowDeleteModal(true);
+                    setDeleteConfirmText('');
+                  }}
+                >
+                  <Trash2 size={14} /> Eliminar mi cuenta
+                </button>
+              </div>
+            )}
           </div>
         )}
       </main>
@@ -431,11 +585,130 @@ export default function ParticipantDashboard() {
                   <div style={{ fontWeight:700, fontSize:16 }}>{selectedQR.event_name}</div>
                   <div style={{ fontSize:12, color:'var(--text-muted)', marginTop:4 }}>{selectedQR.make} {selectedQR.model} {selectedQR.year}</div>
                 </div>
-                <div className="qr-wrapper"><QRCodeSVG value={selectedQR.qr_code} size={200} level="H" /></div>
+                <div className="qr-wrapper">
+                  <div id={`qr-svg-wrapper-${selectedQR.id}`}>
+                    <QRCodeSVG value={selectedQR.qr_code} size={200} level="H" />
+                  </div>
+                </div>
+                <div style={{ width: '100%', maxWidth: 420 }}>
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 6, textAlign: 'center' }}>Código para ingreso manual</div>
+                  <textarea className="input" rows={3} style={{ width: '100%', fontFamily: 'monospace' }} readOnly value={selectedQR.qr_code} />
+                  <div style={{ display: 'flex', justifyContent: 'center', marginTop: 10 }}>
+                    <button className="btn btn-secondary btn-sm" onClick={() => {
+                      navigator.clipboard.writeText(selectedQR.qr_code).then(() => toast.success('Código copiado'));
+                    }}>Copiar código</button>
+                  </div>
+                </div>
                 <span className={`badge ${selectedQR.status === 'checked_in' ? 'badge-success' : 'badge-warning'}`}>
                   {selectedQR.status === 'checked_in' ? <><Check size={12} /> Check-in realizado</> : '⏳ Pendiente de check-in'}
                 </span>
               </div>
+            </div>
+            <div className="modal-footer">
+              <button className="btn btn-secondary" onClick={() => {
+                try {
+                  const wrapper = document.getElementById(`qr-svg-wrapper-${selectedQR.id}`);
+                  const svg = wrapper?.querySelector('svg');
+                  if (!svg) return;
+                  const svgData = new XMLSerializer().serializeToString(svg);
+                  const blob = new Blob([svgData], { type: 'image/svg+xml;charset=utf-8' });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = `qr-evento-${selectedQR.id}.svg`;
+                  document.body.appendChild(a);
+                  a.click();
+                  a.remove();
+                  URL.revokeObjectURL(url);
+                } catch {
+                  toast.error('No se pudo descargar el QR');
+                }
+              }}>Descargar</button>
+              <button className="btn btn-primary" onClick={() => setSelectedQR(null)}>Listo</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {cancelInfo && (
+        <div className="modal-overlay" onClick={() => setCancelInfo(null)}>
+          <div className="modal" onClick={e => e.stopPropagation()}>
+            <div className="modal-header">
+              <h2 className="modal-title">Registro cancelado</h2>
+              <button className="btn btn-ghost btn-icon" onClick={() => setCancelInfo(null)}><X size={18}/></button>
+            </div>
+            <div className="modal-body">
+              <p style={{ fontSize:14, color:'var(--text-secondary)', marginBottom:12 }}>
+                Tu registro al evento <strong>{cancelInfo.event_name}</strong> fue cancelado.
+              </p>
+              {cancelInfo.cancel_reason ? (
+                <div className="input-group">
+                  <label className="label">Motivo</label>
+                  <div className="card" style={{ padding:12 }}>
+                    <div style={{ whiteSpace:'pre-wrap', fontSize:14 }}>{cancelInfo.cancel_reason}</div>
+                  </div>
+                </div>
+              ) : (
+                <p style={{ fontSize:13, color:'var(--text-muted)' }}>El organizador no especificó un motivo.</p>
+              )}
+            </div>
+            <div className="modal-footer">
+              <button type="button" className="btn btn-secondary" onClick={() => setCancelInfo(null)}>Cerrar</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Account Modal */}
+      {showDeleteModal && (
+        <div className="modal-overlay" onClick={() => setShowDeleteModal(false)}>
+          <div className="modal" onClick={e => e.stopPropagation()}>
+            <div className="modal-header">
+              <h2 className="modal-title">Eliminar cuenta</h2>
+              <button className="btn btn-ghost btn-icon" onClick={() => setShowDeleteModal(false)}><X size={18}/></button>
+            </div>
+            <div className="modal-body">
+              <div style={{ background: 'var(--bg-error)', padding: 16, borderRadius: 'var(--radius-md)', marginBottom: 20 }}>
+                <p style={{ color: 'var(--text-error)', fontSize: 14, margin: 0, fontWeight: 600 }}>
+                  ⚠️ Esta acción es irreversible
+                </p>
+                <p style={{ color: 'var(--text-error)', fontSize: 13, margin: '8px 0 0 0' }}>
+                  Al eliminar tu cuenta, se eliminarán permanentemente:
+                </p>
+                <ul style={{ color: 'var(--text-error)', fontSize: 13, margin: '8px 0 0 20px', paddingLeft: 20 }}>
+                  <li>Tu perfil y datos personales</li>
+                  <li>Tus vehículos registrados</li>
+                  <li>Tus registros a eventos</li>
+                  <li>Tu historial de check-ins</li>
+                </ul>
+              </div>
+              <div className="input-group">
+                <label className="label">Escribe <strong>ELIMINAR</strong> para confirmar</label>
+                <input 
+                  className="input" 
+                  value={deleteConfirmText}
+                  onChange={e => setDeleteConfirmText(e.target.value)}
+                  placeholder="ELIMINAR"
+                  style={{ textTransform: 'uppercase' }}
+                />
+              </div>
+            </div>
+            <div className="modal-footer">
+              <button 
+                type="button" 
+                className="btn btn-secondary" 
+                onClick={() => setShowDeleteModal(false)}
+              >
+                Cancelar
+              </button>
+              <button 
+                type="button" 
+                className="btn btn-danger" 
+                onClick={handleDeleteAccount}
+                disabled={deleteConfirmText !== 'ELIMINAR' || deletingAccount}
+              >
+                {deletingAccount ? 'Eliminando...' : 'Eliminar cuenta permanentemente'}
+              </button>
             </div>
           </div>
         </div>

@@ -3,28 +3,117 @@ import { Camera, CheckCircle2, XCircle, User, Car, Clock, QrCode, X, AlertCircle
 import { useAuthStore } from '../../store/authStore';
 import { api } from '../../services/api';
 import toast from 'react-hot-toast';
-import { Html5QrcodeScanner } from 'html5-qrcode';
+import { Html5Qrcode } from 'html5-qrcode';
 
-function ScannerComponent({ onScan }) {
-  const scannerRef = useRef(null);
+const normalizeQrCode = (value) => {
+  const s = String(value ?? '').trim();
+  const m = s.match(/[a-f0-9]{64}/i);
+  return m ? m[0].toLowerCase() : s;
+};
+
+function ScannerComponent({ onScan, onError }) {
   const instanceRef = useRef(null);
 
   useEffect(() => {
-    if (!scannerRef.current) return;
-    const scanner = new Html5QrcodeScanner(
-      'qr-reader',
-      { fps: 10, qrbox: { width: 250, height: 250 }, aspectRatio: 1 },
-      false
-    );
-    instanceRef.current = scanner;
-    scanner.render(
-      (text) => { onScan(text); },
-      (err)  => {}
-    );
-    return () => { instanceRef.current?.clear().catch(() => {}); };
-  }, []);
+    const elementId = 'qr-reader';
+    const rootEl = document.getElementById(elementId);
+    if (rootEl) {
+      rootEl.innerHTML = '';
+      rootEl.style.position = 'relative';
+      rootEl.style.overflow = 'hidden';
+      rootEl.style.width = '100%';
+    }
 
-  return <div id="qr-reader" ref={scannerRef} style={{ width: '100%' }} />;
+    const html5QrCode = new Html5Qrcode(elementId);
+    instanceRef.current = html5QrCode;
+    let cancelled = false;
+    let startPromise = null;
+
+    const config = {
+      fps: 10,
+      qrbox: (viewfinderWidth, viewfinderHeight) => {
+        const minEdge = Math.min(viewfinderWidth, viewfinderHeight);
+        const size = Math.round(minEdge * 0.9);
+        return { width: size, height: size };
+      },
+      aspectRatio: 1,
+      disableFlip: true,
+    };
+
+    const applyVideoStyles = () => {
+      const el = document.getElementById(elementId);
+      if (!el) return;
+      const video = el.querySelector('video');
+      if (video) {
+        video.style.width = '100%';
+        video.style.height = 'auto';
+        video.style.maxWidth = '100%';
+        video.style.position = 'static';
+        video.style.transform = 'none';
+      }
+    };
+
+    const start = async () => {
+      try {
+        await html5QrCode.start(
+          { facingMode: 'environment' },
+          config,
+          (decodedText) => { onScan(decodedText); },
+          () => {}
+        );
+      } catch (err) {
+        try {
+          const cameras = await Html5Qrcode.getCameras();
+          const list = Array.isArray(cameras) ? cameras : [];
+          const preferred = list.find(c => /back|rear|environment/i.test(c.label || '')) || list[list.length - 1] || list[0];
+          const cameraId = preferred && preferred.id;
+          if (!cameraId) throw err;
+          await html5QrCode.start(
+            cameraId,
+            config,
+            (decodedText) => { onScan(decodedText); },
+            () => {}
+          );
+        } catch (err2) {
+          console.error('QR start error', err2);
+          toast.error('No se pudo iniciar la cámara. Revisa permisos del navegador.');
+          if (typeof onError === 'function') onError(err2);
+          throw err2;
+        }
+      }
+    };
+
+    startPromise = start()
+      .then(() => {
+        if (cancelled) return;
+        applyVideoStyles();
+      })
+      .then(async () => {
+        if (!cancelled) return;
+        try { await html5QrCode.stop(); } catch {}
+        try { await html5QrCode.clear(); } catch {}
+        const el = document.getElementById(elementId);
+        if (el) el.innerHTML = '';
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+      const inst = instanceRef.current;
+      instanceRef.current = null;
+      if (!inst) return;
+      const cleanup = async () => {
+        try { await (startPromise || Promise.resolve()); } catch {}
+        try { await inst.stop(); } catch {}
+        try { await inst.clear(); } catch {}
+        const el = document.getElementById(elementId);
+        if (el) el.innerHTML = '';
+      };
+      cleanup();
+    };
+  }, [onError, onScan]);
+
+  return <div id="qr-reader" style={{ width: '100%', minHeight: 280, background: 'var(--bg-elevated)', borderRadius: 12 }} />;
 }
 
 export default function StaffDashboard() {
@@ -35,12 +124,16 @@ export default function StaffDashboard() {
   const [processing, setProcessing] = useState(false);
   const [manualQR, setManualQR] = useState('');
 
+  const isTokenStaff = user?.role === 'staff_event';
+  const scopedEventId = isTokenStaff ? user?.event_id : null;
+
   const handleScan = async (qrCode) => {
     if (processing) return;
     setScanning(false);
     setProcessing(true);
     try {
-      const result = await api.checkins.checkin({ qr_code: qrCode });
+      const normalized = normalizeQrCode(qrCode);
+      const result = await api.checkins.checkin({ qr_code: normalized, ...(scopedEventId ? { event_id: scopedEventId } : {}) });
       if (result.warning) {
         toast('⚠️ ' + result.warning, { icon: '⚠️' });
         setLastResult({ ...result.participant, _warning: result.warning, _success: false });
@@ -59,7 +152,7 @@ export default function StaffDashboard() {
   const handleManual = async (e) => {
     e.preventDefault();
     if (!manualQR.trim()) return;
-    await handleScan(manualQR.trim());
+    await handleScan(normalizeQrCode(manualQR));
     setManualQR('');
   };
 
@@ -70,8 +163,13 @@ export default function StaffDashboard() {
           <div className="avatar avatar-md" style={{ marginBottom:10 }}>
             {user?.name?.[0]?.toUpperCase()}
           </div>
-          <div style={{ fontWeight:700, fontSize:15 }}>{user?.name}</div>
-          <span className="badge badge-info" style={{ marginTop:8 }}>Staff</span>
+          <div style={{ fontWeight:700, fontSize:15 }}>{user?.name || 'Staff'}</div>
+          <span className="badge badge-info" style={{ marginTop:8 }}>{isTokenStaff ? 'Staff por evento' : 'Staff'}</span>
+          {isTokenStaff && user?.event_name && (
+            <div style={{ marginTop:10, fontSize:12, color:'var(--text-muted)' }}>
+              {user.event_name}
+            </div>
+          )}
         </div>
         <span className="sidebar-label">Herramientas</span>
         {[
@@ -90,6 +188,13 @@ export default function StaffDashboard() {
           <p className="page-subtitle">Escanea los QR de los participantes para registrar su ingreso</p>
         </div>
 
+        {isTokenStaff && !scopedEventId && (
+          <div className="card" style={{ padding:18, border:'1px solid var(--border)', marginBottom:18 }}>
+            <div style={{ fontWeight:700, marginBottom:6 }}>Acceso no válido</div>
+            <div style={{ color:'var(--text-secondary)', fontSize:14 }}>Tu token no tiene un evento asignado.</div>
+          </div>
+        )}
+
         <div style={{ display:'grid', gridTemplateColumns: lastResult ? '1fr 1fr' : '1fr', gap:24, maxWidth:900 }}>
           {/* Scanner */}
           <div>
@@ -99,7 +204,7 @@ export default function StaffDashboard() {
                   <h3 style={{ fontWeight:700 }}>Cámara QR</h3>
                   <button
                     className={`btn btn-sm ${scanning ? 'btn-danger' : 'btn-primary'}`}
-                    onClick={() => { setScanning(!scanning); setLastResult(null); }}
+                    onClick={() => { setScanning(s => !s); setLastResult(null); }}
                     disabled={processing}
                   >
                     {scanning ? <><X size={14}/> Detener</> : <><Camera size={14}/> Activar cámara</>}
@@ -108,7 +213,7 @@ export default function StaffDashboard() {
                 <div style={{ padding:20 }}>
                   {scanning ? (
                     <div style={{ borderRadius:12, overflow:'hidden' }}>
-                      <ScannerComponent onScan={handleScan} />
+                      <ScannerComponent onScan={handleScan} onError={() => setScanning(false)} />
                     </div>
                   ) : (
                     <div style={{
@@ -186,7 +291,7 @@ export default function StaffDashboard() {
                         </div>
                         <div>
                           <div style={{ fontWeight:700 }}>{lastResult.user_name}</div>
-                          {lastResult.instagram && <div style={{ fontSize:12, color:'var(--text-muted)' }}>@{lastResult.instagram}</div>}
+                          {lastResult.instagram && <div style={{ fontSize:12, color:'var(--text-muted)' }}>{lastResult.instagram}</div>}
                         </div>
                       </div>
 

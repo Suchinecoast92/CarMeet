@@ -1,0 +1,19 @@
+# Environment variables
+backend/.env
+
+# Cache directories
+backend/cache/
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Logs
+*.log

@@ -37,10 +37,25 @@ export const api = {
   // ── Events ────────────────────────────────────────────────────
   events: {
     list:   (params = {}) => request('/events?' + new URLSearchParams(params)),
-    get:    (id)          => request(`/events/${id}`),
+    get:    (id, params = null) => {
+      const qs = params ? ('?' + new URLSearchParams(params)) : '';
+      return request(`/events/${id}${qs}`);
+    },
     create: (body)        => request('/events',    { method: 'POST', body: JSON.stringify(body) }),
     update: (id, body)    => request(`/events/${id}`, { method: 'PUT',  body: JSON.stringify(body) }),
     delete: (id)          => request(`/events/${id}`, { method: 'DELETE' }),
+
+    participants: {
+      cancel: (eventId, participantId, reason = null) => request(`/events/${eventId}/participants/${participantId}/cancel`, { method:'PUT', body: JSON.stringify({ reason }) }),
+    },
+
+    staffTokens: {
+      list:   (eventId) => request(`/events/${eventId}/staff-tokens`),
+      create: (eventId, body) => request(`/events/${eventId}/staff-tokens`, { method:'POST', body: JSON.stringify(body) }),
+      update: (eventId, tokenId, body) => request(`/events/${eventId}/staff-tokens/${tokenId}`, { method:'PUT', body: JSON.stringify(body) }),
+      revoke: (eventId, tokenId) => request(`/events/${eventId}/staff-tokens/${tokenId}`, { method:'DELETE' }),
+      rotate: (eventId, tokenId) => request(`/events/${eventId}/staff-tokens/${tokenId}`, { method:'POST' }),
+    },
   },
 
   // ── Cars ──────────────────────────────────────────────────────
@@ -55,6 +70,8 @@ export const api = {
   // ── Participants ──────────────────────────────────────────────
   participants: {
     register:  (body) => request('/participants/register', { method: 'POST', body: JSON.stringify(body) }),
+    update:    (id, body) => request(`/participants/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
+    cancel:    (id)   => request(`/participants/${id}`, { method: 'DELETE' }),
     myEvents:  ()     => request('/participants/my-events'),
     verify:    (qr)   => request(`/participants/verify/${qr}`),
   },
@@ -67,11 +84,20 @@ export const api = {
 
   // ── Users ─────────────────────────────────────────────────────
   users: {
-    profile:     ()           => request('/users/profile'),
-    updateProfile: (body)     => request('/users/profile', { method: 'PUT', body: JSON.stringify(body) }),
-    all:         ()           => request('/users/all'),
-    changeRole:  (id, role)   => request(`/users/role/${id}`,  { method: 'PUT', body: JSON.stringify({ role }) }),
-    block:       (id)         => request(`/users/block/${id}`,  { method: 'PUT' }),
+    profile:       ()           => request('/users/profile'),
+    updateProfile: (body)       => request('/users/profile', { method: 'PUT', body: JSON.stringify(body) }),
+    deleteProfile: ()           => request('/users/profile', { method: 'DELETE' }),
+    all:           (params = {}) => request('/users/all?' + new URLSearchParams(params)),
+    get:           (id)         => request(`/users/${id}`),
+    update:        (id, body)   => request(`/users/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
+    delete:        (id)         => request(`/users/${id}`, { method: 'DELETE' }),
+    changeRole:    (id, role)   => request(`/users/role/${id}`,  { method: 'PUT', body: JSON.stringify({ role }) }),
+    block:         (id)         => request(`/users/block/${id}`,  { method: 'PUT' }),
+    unblock:       (id)         => request(`/users/unblock/${id}`, { method: 'PUT' }),
+    approve:       (id)         => request(`/users/${id}/approve`, { method: 'PUT' }),
+    reject:        (id)         => request(`/users/${id}/reject`,  { method: 'PUT' }),
+    events:        (id)         => request(`/users/${id}/events`),
+    cars:          (id)         => request(`/users/${id}/cars`),
   },
 
   // ── Shops ─────────────────────────────────────────────────────
@@ -79,5 +105,16 @@ export const api = {
     list:   (params = {}) => request('/shops?' + new URLSearchParams(params)),
     get:    (id)          => request(`/shops/${id}`),
     create: (body)        => request('/shops', { method: 'POST', body: JSON.stringify(body) }),
+  },
+
+  // ── Staff Tokens ──────────────────────────────────────────────
+  staff: {
+    redeem: (body) => request('/staff/redeem', { method:'POST', body: JSON.stringify(body) }),
+  },
+
+  // ── Municipios ───────────────────────────────────────────────
+  municipios: {
+    estados: () => request('/municipios'),
+    porEstado: (estado) => request(`/municipios/${encodeURIComponent(estado)}`),
   },
 };

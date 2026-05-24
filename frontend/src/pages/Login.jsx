@@ -42,7 +42,7 @@ export default function Login() {
   };
 
   return (
-    <div style={{
+    <div className="auth-container" style={{
       minHeight: 'calc(100vh - 64px)', display: 'flex', alignItems: 'center',
       justifyContent: 'center', padding: '40px 24px',
       background: 'radial-gradient(circle at 50% 0%, rgba(75,0,130,0.05), transparent 60%)'
@@ -53,14 +53,14 @@ export default function Login() {
           <div style={{ display: 'inline-flex', alignItems: 'center', gap: 10, marginBottom: 20 }}>
             <Car size={32} color="var(--accent)" />
           </div>
-          <h1 style={{ fontSize: 28, fontWeight: 800, marginBottom: 8 }}>Bienvenido de vuelta</h1>
+          <h1 className="auth-title" style={{ fontSize: 28, fontWeight: 800, marginBottom: 8 }}>Bienvenido de vuelta</h1>
           <p style={{ color: 'var(--text-secondary)', fontSize: 15 }}>
             Inicia sesión en tu cuenta CarMeet MX
           </p>
         </div>
 
         {/* Form Card */}
-        <div className="card-glass" style={{ padding: 36 }}>
+        <div className="card-glass auth-card" style={{ padding: 36 }}>
           <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
             {/* Email */}
             <div className="input-group">

@@ -9,6 +9,11 @@ export const useAuthStore = create(
       token: null,
       isAuthenticated: false,
 
+      setSession: ({ token, user }) => {
+        if (token) localStorage.setItem('carmeet_token', token);
+        set({ user: user || null, token: token || null, isAuthenticated: !!token });
+      },
+
       login: async (email, password) => {
         const data = await api.auth.login({ email, password });
         localStorage.setItem('carmeet_token', data.token);
@@ -16,10 +21,15 @@ export const useAuthStore = create(
         return data;
       },
 
-      register: async (name, email, password) => {
-        const data = await api.auth.register({ name, email, password });
-        localStorage.setItem('carmeet_token', data.token);
-        set({ user: data.user, token: data.token, isAuthenticated: true });
+      register: async (name, email, password, role = 'participant') => {
+        const data = await api.auth.register({ name, email, password, role });
+        if (data.token) {
+          localStorage.setItem('carmeet_token', data.token);
+          set({ user: data.user, token: data.token, isAuthenticated: true });
+        } else {
+          // Organizador pendiente de aprobación - no guardar token
+          set({ user: data.user, token: null, isAuthenticated: false });
+        }
         return data;
       },
 

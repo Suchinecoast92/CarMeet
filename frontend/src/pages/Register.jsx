@@ -1,16 +1,25 @@
-import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
-import { Car, Mail, Lock, User, Eye, EyeOff, ArrowRight, CheckCircle } from 'lucide-react';
+import { useState, useEffect } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Car, Mail, Lock, User, Eye, EyeOff, ArrowRight, CheckCircle, Clock } from 'lucide-react';
 import { useAuthStore } from '../store/authStore';
 import toast from 'react-hot-toast';
 
 export default function Register() {
-  const [form, setForm] = useState({ name: '', email: '', password: '', confirm: '' });
+  const [searchParams] = useSearchParams();
+  const [form, setForm] = useState({ name: '', email: '', password: '', confirm: '', role: searchParams.get('role') || 'participant' });
   const [showPass, setShowPass] = useState(false);
   const [loading, setLoading] = useState(false);
   const [errors, setErrors] = useState({});
+  const [showPendingModal, setShowPendingModal] = useState(false);
   const { register } = useAuthStore();
   const navigate = useNavigate();
+
+  useEffect(() => {
+    const roleParam = searchParams.get('role');
+    if (roleParam && (roleParam === 'participant' || roleParam === 'organizer')) {
+      setForm(f => ({ ...f, role: roleParam }));
+    }
+  }, [searchParams]);
 
   const validate = () => {
     const e = {};
@@ -19,6 +28,9 @@ export default function Register() {
     else if (!/\S+@\S+\.\S+/.test(form.email)) e.email = 'Correo inválido';
     if (!form.password)        e.password = 'La contraseña es requerida';
     else if (form.password.length < 8) e.password = 'Mínimo 8 caracteres';
+    else if (!/[A-Z]/.test(form.password)) e.password = 'Debe contener al menos una mayúscula';
+    else if (!/[a-z]/.test(form.password)) e.password = 'Debe contener al menos una minúscula';
+    else if (!/[0-9]/.test(form.password)) e.password = 'Debe contener al menos un número';
     if (form.password !== form.confirm) e.confirm = 'Las contraseñas no coinciden';
     setErrors(e);
     return Object.keys(e).length === 0;
@@ -29,9 +41,17 @@ export default function Register() {
     if (!validate()) return;
     setLoading(true);
     try {
-      const data = await register(form.name.trim(), form.email, form.password);
-      toast.success(`¡Bienvenido a CarMeet MX, ${data.user.name.split(' ')[0]}!`);
-      navigate('/dashboard');
+      const data = await register(form.name.trim(), form.email, form.password, form.role);
+      
+      if (data.user?.role === 'organizer' && !data.user.is_approved) {
+        setShowPendingModal(true);
+      } else if (data.token) {
+        toast.success(`¡Bienvenido a CarMeet MX, ${data.user.name.split(' ')[0]}!`);
+        navigate('/dashboard');
+      } else {
+        toast.success('¡Registro exitoso!');
+        navigate('/login');
+      }
     } catch (err) {
       toast.error(err.message || 'Error al registrarse');
     } finally {
@@ -56,7 +76,7 @@ export default function Register() {
 
 
   return (
-    <div style={{
+    <div className="auth-container" style={{
       minHeight: 'calc(100vh - 64px)', display: 'flex', alignItems: 'center',
       justifyContent: 'center', padding: '40px 24px',
       background: 'radial-gradient(circle at 50% 0%, rgba(75,0,130,0.05), transparent 60%)'
@@ -66,12 +86,42 @@ export default function Register() {
           <div style={{ display: 'inline-flex', alignItems: 'center', gap: 10, marginBottom: 16 }}>
             <Car size={32} color="var(--accent)" />
           </div>
-          <h1 style={{ fontSize: 28, fontWeight: 800, marginBottom: 8 }}>Crea tu cuenta</h1>
+          <h1 className="auth-title" style={{ fontSize: 28, fontWeight: 800, marginBottom: 8 }}>Crea tu cuenta</h1>
           <p style={{ color: 'var(--text-secondary)', fontSize: 15 }}>Únete a la comunidad automotriz de México</p>
         </div>
 
-        <div className="card-glass" style={{ padding: 36 }}>
+        <div className="card-glass auth-card" style={{ padding: 36 }}>
           <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+            {/* Role Selection */}
+            <div className="input-group">
+              <label className="label">¿Cómo quieres participar?</label>
+              <div style={{ display: 'flex', gap: 12 }}>
+                <button
+                  type="button"
+                  className={`btn ${form.role === 'participant' ? 'btn-primary' : 'btn-secondary'}`}
+                  style={{ flex: 1, padding: 12 }}
+                  onClick={() => setForm(f => ({ ...f, role: 'participant' }))}
+                >
+                  <Car size={16} style={{ marginRight: 8 }} />
+                  Participante
+                </button>
+                <button
+                  type="button"
+                  className={`btn ${form.role === 'organizer' ? 'btn-primary' : 'btn-secondary'}`}
+                  style={{ flex: 1, padding: 12 }}
+                  onClick={() => setForm(f => ({ ...f, role: 'organizer' }))}
+                >
+                  <CheckCircle size={16} style={{ marginRight: 8 }} />
+                  Organizador
+                </button>
+              </div>
+              {form.role === 'organizer' && (
+                <p style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 8 }}>
+                  ⚠️ Las cuentas de organizador requieren aprobación de un administrador antes de poder crear eventos.
+                </p>
+              )}
+            </div>
+
             {/* Name */}
             <div className="input-group">
               <label className="label">Nombre completo</label>
@@ -158,6 +208,65 @@ export default function Register() {
           <Link to="/login" style={{ color: 'var(--accent)', fontWeight: 600 }}>Iniciar sesión</Link>
         </p>
       </div>
+
+      {/* Pending Approval Modal */}
+      {showPendingModal && (
+        <div style={{
+          position: 'fixed',
+          top: 0,
+          left: 0,
+          right: 0,
+          bottom: 0,
+          background: 'rgba(0, 0, 0, 0.7)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          zIndex: 9999,
+          padding: 20
+        }}>
+          <div style={{
+            background: 'var(--bg-base)',
+            borderRadius: 16,
+            padding: 40,
+            maxWidth: 500,
+            width: '100%',
+            textAlign: 'center',
+            boxShadow: '0 20px 60px rgba(0, 0, 0, 0.3)'
+          }}>
+            <div style={{
+              width: 80,
+              height: 80,
+              borderRadius: '50%',
+              background: 'var(--warning-subtle)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              margin: '0 auto 24px'
+            }}>
+              <Clock size={40} color="var(--warning)" />
+            </div>
+            <h2 style={{ fontSize: 28, fontWeight: 800, marginBottom: 16, color: 'var(--text-primary)' }}>
+              ¡Registro Exitoso!
+            </h2>
+            <p style={{ fontSize: 16, color: 'var(--text-secondary)', marginBottom: 24, lineHeight: 1.6 }}>
+              Tu cuenta de organizador ha sido creada correctamente. Sin embargo, requiere <strong>aprobación de un administrador</strong> antes de que puedas crear eventos.
+            </p>
+            <p style={{ fontSize: 14, color: 'var(--text-muted)', marginBottom: 32 }}>
+              Recibirás una notificación cuando tu cuenta sea aprobada. Mientras tanto, puedes iniciar sesión para ver el estado de tu cuenta.
+            </p>
+            <button
+              onClick={() => {
+                setShowPendingModal(false);
+                navigate('/login');
+              }}
+              className="btn btn-primary"
+              style={{ width: '100%', padding: 14, fontSize: 16 }}
+            >
+              Entendido, ir a iniciar sesión
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
